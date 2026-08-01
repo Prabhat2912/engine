@@ -644,7 +644,40 @@ class BehaviorAnalyzer:
         
         return {
             'confidence_score': round(overall_confidence, 1),
+            'nervousness_score': round(overall_nervousness_raw, 1),
             'nervousness_level': nervousness_level,
+            'stress_events': [
+                {
+                    'timestamp': e.get('timestamp_seconds', 0),
+                    'reason': e.get('description', e.get('emotion', 'stress event')),
+                    'intensity': round(e.get('confidence', 0.5) * 100) if 'confidence' in e else 50
+                }
+                for e in stress_events[:15]
+            ],
+            'visual_summary': {
+                'confidence_percentage': round(visual_confidence, 1),
+                'nervousness_percentage': round(visual_nervousness, 1),
+                'emotion_distribution': emotion_dist,
+                'frames_analyzed': visual_analysis['total_frames_analyzed']
+            },
+            'audio_summary': {
+                'estimated_wpm': round(speech_rate, 1),
+                'jitter': round(jitter, 4),
+                'shimmer': round(shimmer, 4),
+                'pause_duration_sec': round(
+                    audio_analysis['pause_analysis']['total_pause_time'], 2
+                ),
+                'speech_ratio': round(
+                    1 - (audio_analysis['pause_analysis']['total_pause_time'] /
+                         max(audio_analysis['duration'], 0.01)), 2
+                ),
+                'confidence_score': round(audio_confidence, 1),
+                'pitch_variation_cv': round(pitch_variation, 2),
+                'pause_count': pause_count,
+                'average_pause_duration': round(
+                    audio_analysis['pause_analysis']['average_pause_duration'], 2
+                )
+            },
             'detailed_metrics': {
                 'visual_analysis': {
                     'confidence_percentage': round(visual_confidence, 1),
@@ -663,8 +696,7 @@ class BehaviorAnalyzer:
                         audio_analysis['pause_analysis']['average_pause_duration'], 2
                     )
                 }
-            },
-            'stress_events': stress_events[:15]  # Return top 15 stress events
+            }
         }
     
     def _cleanup_files(self, file_paths: List[str]):
