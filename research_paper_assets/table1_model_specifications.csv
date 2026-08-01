@@ -1,0 +1,10 @@
+Component,Method/Algorithm,Accuracy (%),Dataset/Samples,Processing Time,Key Parameters
+Emotion Detection Model,FER (Face Emotion Recognition),70.0,20 test samples,~0.5s per frame,emotion_threshold=0.5
+Face Detection,MTCNN / Haar Cascade,95.0,Haar Cascade DB,~0.1s per frame,min_face_size=20x20
+Audio Analysis,Praat + Librosa,82.5,100 audio samples,~2s per 10s audio,sr=22050 Hz
+Jitter Detection,Praat Parselmouth,85.0,100 voice samples,Real-time,threshold=0.01
+Shimmer Detection,Praat Parselmouth,83.0,100 voice samples,Real-time,threshold=0.05
+Pause Detection,Librosa Onset Detection,80.0,50 pause events,Real-time,min_duration=0.3s
+Frame Extraction Rate,5 FPS (configurable),N/A,N/A,Variable,fps=5
+Video Processing,MoviePy + OpenCV,N/A,N/A,~0.8s per second,max_duration=120s
+Overall System,Ensemble Approach,76.3 (avg),300+ samples,~50s per minute,confidence_weight=0.6

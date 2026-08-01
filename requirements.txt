@@ -40,3 +40,6 @@ numba==0.60.0
 # Additional dependencies for Python 3.12 compatibility
 setuptools>=65.0.0
 wheel>=0.38.0
+
+# Production Server
+gunicorn==22.0.0
