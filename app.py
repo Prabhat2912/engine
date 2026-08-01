@@ -141,6 +141,91 @@ def analyze_behavior():
         }), 500
 
 
+@app.route('/analyze-behavior-batch', methods=['POST'])
+def analyze_behavior_batch():
+    """
+    Batch endpoint for behavioral analysis.
+    Processes multiple videos sequentially.
+
+    Expected JSON body:
+    {
+        "items": [
+            {"id": 1, "video_url": "https://example.com/video1.mp4"},
+            {"id": 2, "video_url": "https://example.com/video2.mp4"}
+        ]
+    }
+
+    Returns:
+    {
+        "results": [
+            {"id": 1, "ok": true, "report": {...}},
+            {"id": 2, "ok": false, "error": "..."}
+        ]
+    }
+    """
+    try:
+        if not request.is_json:
+            return jsonify({
+                'success': False,
+                'error': 'Content-Type must be application/json'
+            }), 400
+
+        data = request.get_json()
+        items = data.get('items', [])
+
+        if not items:
+            return jsonify({
+                'success': False,
+                'error': 'items array is required and must not be empty'
+            }), 400
+
+        analyzer_instance = get_analyzer()
+        results = []
+
+        for item in items:
+            item_id = item.get('id')
+            video_url = item.get('video_url')
+
+            if not video_url or not validate_video_url(video_url):
+                results.append({
+                    'id': item_id,
+                    'ok': False,
+                    'error': f'Invalid or missing video_url for item {item_id}'
+                })
+                continue
+
+            try:
+                print(f"[Batch] Analyzing item {item_id}: {video_url}")
+                analysis_result = analyzer_instance.analyze(video_url)
+                cleanup_temp_files()
+
+                results.append({
+                    'id': item_id,
+                    'ok': True,
+                    'report': analysis_result
+                })
+            except Exception as e:
+                print(f"[Batch] Error on item {item_id}: {str(e)}")
+                cleanup_temp_files()
+                results.append({
+                    'id': item_id,
+                    'ok': False,
+                    'error': str(e)
+                })
+
+        return jsonify({'results': results}), 200
+
+    except Exception as e:
+        print(f"Batch error: {str(e)}")
+        print(traceback.format_exc())
+        cleanup_temp_files()
+        return jsonify({
+            'success': False,
+            'error': str(e),
+            'details': 'An error occurred during batch behavioral analysis'
+        }), 500
+
+
 @app.errorhandler(404)
 def not_found(e):
     return jsonify({
