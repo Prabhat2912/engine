@@ -37,9 +37,9 @@ Pillow==10.4.0
 # Optional: For better performance
 numba==0.60.0
 
-# Additional dependencies for Python 3.12 compatibility
-setuptools>=65.0.0
-wheel>=0.38.0
+# Pinned build tools for reproducible image builds
+setuptools==75.6.0
+wheel==0.45.1
 
 # Production Server
 gunicorn==22.0.0

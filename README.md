@@ -256,6 +256,10 @@ The service handles:
 
 ## 🚀 Production Deployment
 
+> **Deploying to Azure?** See **[AZURE_DEPLOY.md](AZURE_DEPLOY.md)** —
+> one-command deploy to Azure Container Apps (Consumption, scale-to-zero)
+> via `azure/deploy.ps1`. No local Docker required.
+
 ### Using Gunicorn:
 
 ```powershell

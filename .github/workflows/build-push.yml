@@ -1,0 +1,57 @@
+# Builds the 3-5GB TF/FER image on free GitHub runners and pushes it to
+# GHCR (public image = $0 storage/bandwidth). No Azure Container Registry
+# needed, so none of the $100 student credit goes to registry hosting.
+#
+# Setup: none. Uses the built-in GITHUB_TOKEN (packages:write).
+# Runs on: push to main touching app/container files, or manual dispatch.
+name: Build and push to GHCR
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - startup.sh
+      - requirements.txt
+      - app.py
+      - behavior_engine.py
+      - utils.py
+      - config.py
+      - .dockerignore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120 # TF makes the build slow (10-30 min); don't starve it
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Docker metadata (lowercase GHCR tags)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

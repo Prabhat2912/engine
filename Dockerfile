@@ -15,12 +15,22 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
+# Bake FER emotion-model weights into the image so scale-from-zero
+# never re-downloads them at runtime (faster cold starts, no egress dependency)
+RUN python -c "from fer import FER; FER(mtcnn=False); print('FER weights baked')"
+
 # Copy app code
 COPY . .
 
 # Create temp directory
 RUN mkdir -p temp
 
-# Railway injects PORT env variable automatically
-# Use gunicorn with 1 worker to stay within free tier memory
-CMD gunicorn app:app --bind 0.0.0.0:${PORT:-5000} --timeout 300 --workers 1
+# startup.sh handles PORT (Container Apps targetPort) with WEBSITES_PORT
+# fallback (App Service) and execs gunicorn so SIGTERM is honored.
+COPY startup.sh /app/startup.sh
+RUN chmod +x /app/startup.sh
+
+EXPOSE 5000
+
+# Single worker: FER/TensorFlow peak RSS is 2-3GB; scale horizontally, not vertically.
+CMD ["/app/startup.sh"]

@@ -1,0 +1,5 @@
+# Force LF line endings for shell scripts (checked out on Windows otherwise
+# breaks shebangs when the image is built from a Windows clone).
+startup.sh text eol=lf
+azure/deploy.sh text eol=lf
+azure/deploy-ghcr.sh text eol=lf

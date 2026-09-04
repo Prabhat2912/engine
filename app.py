@@ -7,11 +7,53 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import traceback
 import os
+import requests
 from behavior_engine import BehaviorAnalyzer
 from utils import validate_video_url, cleanup_temp_files
+from config import config as config_map
 
 app = Flask(__name__)
 CORS(app)
+
+# Load environment-driven configuration (FLASK_ENV selects the block).
+# In production (Container Apps) this reads MAX_VIDEO_SIZE_MB,
+# MAX_VIDEO_DURATION_SECONDS, TEMP_DIR, etc. from the environment.
+ENV_NAME = os.getenv('FLASK_ENV', 'development')
+APP_CONFIG = config_map.get(ENV_NAME, config_map['default'])
+app.config.from_object(APP_CONFIG)
+APP_CONFIG.init_app(app)
+
+# Demo-day guardrails (from environment; container restart picks up changes).
+# These are enforced BEFORE heavy TF/FER work starts, so a burst of huge
+# uploads can't burn CPU budget or OOM the single worker.
+MAX_VIDEO_SIZE_MB = int(os.getenv('MAX_VIDEO_SIZE_MB', 25))
+MAX_VIDEO_DURATION_SECONDS = int(os.getenv('MAX_VIDEO_DURATION_SECONDS', 60))
+MAX_BATCH_ITEMS = int(os.getenv('MAX_BATCH_ITEMS', 5))
+
+
+def check_remote_video_size(video_url, max_mb):
+    """
+    Cheap pre-check via HTTP HEAD: reject oversized videos before downloading.
+    Returns (ok: bool, size_mb_or_None, error_message_or_None).
+    Videos without a Content-Length header pass here and are capped
+    during streaming download inside the analyzer instead.
+    """
+    try:
+        head = requests.head(video_url, allow_redirects=True, timeout=15)
+        length = head.headers.get('Content-Length')
+        if length is None:
+            return True, None, None
+        size_mb = int(length) / (1024 * 1024)
+        if size_mb > max_mb:
+            return False, round(size_mb, 1), (
+                f"Video is ~{size_mb:.1f}MB, limit is {max_mb}MB. "
+                "Please use a shorter / compressed clip."
+            )
+        return True, round(size_mb, 1), None
+    except Exception:
+        # HEAD failed (server blocks it, etc.) — let the download proceed;
+        # the analyzer still enforces the cap while streaming.
+        return True, None, None
 
 # Initialize the behavior analyzer lazily (to avoid slow startup)
 analyzer = None
@@ -69,6 +111,29 @@ def health_check():
         }), 200
 
 
+@app.route('/live', methods=['GET'])
+def liveness():
+    """Container liveness probe: process is up. Always cheap, never loads models."""
+    return jsonify({'status': 'alive', 'service': 'Behavioral Analysis API'}), 200
+
+
+@app.route('/ready', methods=['GET'])
+def readiness():
+    """
+    Container readiness probe: 200 only once the TF/FER model is loaded.
+    The analyzer initializes lazily on first analysis (cold start 1-3 min),
+    so traffic must NOT route here until then — hence 503 while warming.
+    """
+    if analyzer is None:
+        return jsonify({'status': 'starting', 'models_loaded': False}), 503
+    try:
+        analyzer.get_model_accuracies()
+        return jsonify({'status': 'ready', 'models_loaded': True}), 200
+    except Exception as e:
+        return jsonify({'status': 'not-ready', 'models_loaded': False,
+                        'error': str(e)}), 503
+
+
 @app.route('/analyze-behavior', methods=['POST'])
 def analyze_behavior():
     """
@@ -113,11 +178,25 @@ def analyze_behavior():
                 'success': False,
                 'error': 'Invalid video URL format'
             }), 400
-        
-        # Perform behavioral analysis
+
+        # Guardrail 1: reject oversized videos BEFORE downloading anything
+        size_ok, size_mb, size_error = check_remote_video_size(
+            video_url, MAX_VIDEO_SIZE_MB)
+        if not size_ok:
+            return jsonify({
+                'success': False,
+                'error': size_error
+            }), 413
+
+        # Perform behavioral analysis (size cap + duration cap enforced
+        # inside the analyzer before heavy model work starts)
         print(f"Starting analysis for video: {video_url}")
         analyzer_instance = get_analyzer()
-        analysis_result = analyzer_instance.analyze(video_url)
+        analysis_result = analyzer_instance.analyze(
+            video_url,
+            max_size_mb=MAX_VIDEO_SIZE_MB,
+            max_duration_s=MAX_VIDEO_DURATION_SECONDS
+        )
         
         # Cleanup temporary files
         cleanup_temp_files()
@@ -179,6 +258,15 @@ def analyze_behavior_batch():
                 'error': 'items array is required and must not be empty'
             }), 400
 
+        # Guardrail: sequential batch processing can exceed ingress timeouts —
+        # cap the batch so one request can't hog the single worker for minutes.
+        if len(items) > MAX_BATCH_ITEMS:
+            return jsonify({
+                'success': False,
+                'error': f"Batch limited to {MAX_BATCH_ITEMS} items per request, "
+                         f"got {len(items)}. Split into smaller batches."
+            }), 413
+
         analyzer_instance = get_analyzer()
         results = []
 
@@ -194,9 +282,23 @@ def analyze_behavior_batch():
                 })
                 continue
 
+            size_ok, _, size_error = check_remote_video_size(
+                video_url, MAX_VIDEO_SIZE_MB)
+            if not size_ok:
+                results.append({
+                    'id': item_id,
+                    'ok': False,
+                    'error': size_error
+                })
+                continue
+
             try:
                 print(f"[Batch] Analyzing item {item_id}: {video_url}")
-                analysis_result = analyzer_instance.analyze(video_url)
+                analysis_result = analyzer_instance.analyze(
+                    video_url,
+                    max_size_mb=MAX_VIDEO_SIZE_MB,
+                    max_duration_s=MAX_VIDEO_DURATION_SECONDS
+                )
                 cleanup_temp_files()
 
                 results.append({
@@ -244,17 +346,24 @@ def internal_error(e):
 
 if __name__ == '__main__':
     # Create temp directory if it doesn't exist
-    os.makedirs('temp', exist_ok=True)
-    
+    os.makedirs(app.config.get('TEMP_DIR', 'temp'), exist_ok=True)
+
+    host = app.config.get('HOST', '0.0.0.0')
+    port = app.config.get('PORT', 5000)
+
     print("=" * 60)
     print("Starting Behavioral Analysis Microservice...")
+    print(f"Environment: {ENV_NAME} | limits: {MAX_VIDEO_SIZE_MB}MB / "
+          f"{MAX_VIDEO_DURATION_SECONDS}s / batch {MAX_BATCH_ITEMS}")
     print("=" * 60)
     print("\nEndpoints available:")
     print("  - GET  /health          - Health check and model accuracy")
+    print("  - GET  /live            - Liveness probe (always cheap)")
+    print("  - GET  /ready           - Readiness probe (200 when model loaded)")
     print("  - POST /analyze-behavior - Analyze video behavior")
-    print("\nRunning on: http://0.0.0.0:5000")
+    print(f"\nRunning on: http://{host}:{port}")
     print("=" * 60)
-    
+
     # Run without debug mode for production use
     # No virtual environment required - runs with standard python command
-    app.run(debug=False, host='0.0.0.0', port=5000)
+    app.run(debug=False, host=host, port=port)

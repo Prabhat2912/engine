@@ -41,7 +41,8 @@ class BehaviorAnalyzer:
         global USE_DEEPFACE, DeepFace, FER
         
         self.temp_dir = tempfile.gettempdir()
-        self.frame_interval = 5  # Extract 5 frames per second
+        # Frames sampled per second (env-tunable; lower = less CPU/RAM per video)
+        self.frame_interval = int(os.getenv('FRAME_EXTRACTION_FPS', 5))
         
         # Always use FER for faster startup (DeepFace takes too long to load)
         # In production, you can switch to DeepFace for better accuracy
@@ -151,20 +152,28 @@ class BehaviorAnalyzer:
         """
         return self.model_accuracies
         
-    def analyze(self, video_url: str) -> Dict:
+    def analyze(self, video_url: str, max_size_mb=None, max_duration_s=None) -> Dict:
         """
         Main analysis method
-        
+
         Args:
             video_url: URL to the video file
-            
+            max_size_mb: reject downloads larger than this (enforced while
+                streaming, before any model work)
+            max_duration_s: reject videos longer than this (probed with
+                OpenCV right after download, before FER/TF inference)
+
         Returns:
             Dictionary containing behavioral analysis results
         """
         print("Downloading and processing video...")
-        video_path, audio_path = self._download_and_extract_media(video_url)
-        
+        video_path, audio_path = self._download_and_extract_media(
+            video_url, max_size_mb=max_size_mb)
+
         try:
+            if max_duration_s:
+                self._enforce_duration_limit(video_path, max_duration_s)
+
             # Perform visual analysis
             print("Analyzing facial expressions...")
             visual_analysis = self._analyze_facial_expressions(video_path)
@@ -186,13 +195,14 @@ class BehaviorAnalyzer:
             # Cleanup temporary files
             self._cleanup_files([video_path, audio_path])
     
-    def _download_and_extract_media(self, video_url: str) -> Tuple[str, str]:
+    def _download_and_extract_media(self, video_url: str, max_size_mb=None) -> Tuple[str, str]:
         """
         Download video and extract audio track
-        
+
         Args:
             video_url: URL to video file
-            
+            max_size_mb: abort the download once this many MB are received
+
         Returns:
             Tuple of (video_path, audio_path)
         """
@@ -200,16 +210,30 @@ class BehaviorAnalyzer:
             # Download video
             response = requests.get(video_url, stream=True, timeout=60)
             response.raise_for_status()
-            
+
             video_path = tempfile.NamedTemporaryFile(
-                delete=False, 
-                suffix='.mp4', 
+                delete=False,
+                suffix='.mp4',
                 dir=self.temp_dir
             ).name
-            
+
+            downloaded = 0
+            size_cap = max_size_mb * 1024 * 1024 if max_size_mb else None
             with open(video_path, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
+                    if not chunk:
+                        continue
                     f.write(chunk)
+                    if size_cap:
+                        downloaded += len(chunk)
+                        if downloaded > size_cap:
+                            f.close()
+                            self._cleanup_files([video_path])
+                            raise ValueError(
+                                f"Video exceeds the {max_size_mb}MB limit "
+                                "(download aborted). Please use a shorter / "
+                                "compressed clip."
+                            )
             
             # Extract audio using moviepy
             video_clip = VideoFileClip(video_path)
@@ -234,8 +258,31 @@ class BehaviorAnalyzer:
             
         except requests.exceptions.RequestException as e:
             raise Exception(f"Failed to download video: {str(e)}")
+        except ValueError:
+            # Limit violations already carry a user-friendly message
+            raise
         except Exception as e:
             raise Exception(f"Failed to process video: {str(e)}")
+
+    def _enforce_duration_limit(self, video_path: str, max_duration_s: float):
+        """
+        Reject over-long videos using a cheap OpenCV metadata probe,
+        BEFORE any FER/TensorFlow inference runs.
+        """
+        probe = cv2.VideoCapture(video_path)
+        try:
+            fps = probe.get(cv2.CAP_PROP_FPS)
+            frames = probe.get(cv2.CAP_PROP_FRAME_COUNT)
+        finally:
+            probe.release()
+
+        if fps and fps > 0 and frames and frames > 0:
+            duration = frames / fps
+            if duration > max_duration_s:
+                raise ValueError(
+                    f"Video is ~{duration:.0f}s, limit is {max_duration_s}s. "
+                    "Please use a shorter clip."
+                )
     
     def _analyze_facial_expressions(self, video_path: str) -> Dict:
         """

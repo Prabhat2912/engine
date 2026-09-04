@@ -22,6 +22,7 @@ class Config:
     MAX_VIDEO_SIZE_MB = int(os.getenv('MAX_VIDEO_SIZE_MB', 100))
     FRAME_EXTRACTION_FPS = int(os.getenv('FRAME_EXTRACTION_FPS', 5))
     MAX_VIDEO_DURATION_SECONDS = int(os.getenv('MAX_VIDEO_DURATION_SECONDS', 120))
+    MAX_BATCH_ITEMS = int(os.getenv('MAX_BATCH_ITEMS', 5))
     
     # Temporary Files
     TEMP_DIR = os.getenv('TEMP_DIR', 'temp')
