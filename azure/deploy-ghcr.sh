@@ -6,7 +6,7 @@ set -euo pipefail
 # ---------------- CONFIG (edit me) ----------------
 SUBSCRIPTION_ID=""              # optional: "" = default subscription
 RESOURCE_GROUP="rg-behavior-demo"
-LOCATION="centralindia"         # fallback order if quota/full: eastus, westeurope
+LOCATION="eastasia"         # proven working (centralindia env quota blocked on student)
 APP_NAME="behavior-api"
 ENV_NAME="cae-behavior-demo"
 IMAGE="ghcr.io/prabhat2912/engine:latest"

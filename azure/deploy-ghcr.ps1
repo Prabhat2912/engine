@@ -19,7 +19,7 @@ $ErrorActionPreference = "Stop"
 # ---------------- CONFIG (edit me) ----------------
 $SubscriptionId = ""              # optional: "" = default subscription
 $ResourceGroup  = "rg-behavior-demo"
-$Location       = "centralindia"  # fallback order if quota/full: eastus, westeurope
+$Location       = "eastasia"  # proven working. Student policy also allows centralindia/uaenorth/koreacentral, but centralindia env quota is blocked
 $AppName        = "behavior-api"
 $EnvName        = "cae-behavior-demo"
 # After the workflow runs: https://github.com/Prabhat2912/engine/pkgs/container/engine
